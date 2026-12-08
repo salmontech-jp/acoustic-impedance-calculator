@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>音響整合層 透過率計算</title>
+<meta name="claude:search" content="超音波トランスデューサの音響整合層を設計するための計算ツール。圧電体（PZT）と負荷媒質の音響インピーダンス、整合層の層数と各層のインピーダンス・厚さを入力すると、伝達行列法で一方向のエネルギー透過率と周波数特性を計算する。二項型・DeSilets・チェビシェフ型の推奨インピーダンスを表示し、入力に反映できる。層構成の断面図と透過率グラフを並べた実験ポスター風の画面。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: precise, quiet lab instrument; numbers first, no decoration.
+   IDEA: a cross-section of the transducer stack, like a figure on a lab poster.
+   PICTURE: the layer stack drawn to scale (width ∝ thickness, shade ∝ log Z) beside the live transmission figure.
+   COLOUR and TYPE: oxford-blue band, white panels, magenta for the result; Red Hat Display/Text with Noto Sans JP.
+   LAYOUT: band with result + stack; then inputs (left) and the frequency curve (right); assumptions at the end. */
+:root{color-scheme:light dark;
+--bg:light-dark(#eef1f7,#070f26);--panel:light-dark(#ffffff,#0f1c3d);--ink:light-dark(#0b1630,#e6ebf7);
+--mute:light-dark(#56627d,#9aa7c4);--line:light-dark(#d5dbe8,#24345e);--band:#0b1f4b;--bandink:#f2f5fc;
+--acc:light-dark(#d1104f,#ff4f8b);--blue:light-dark(#2f6fd6,#7fb0ff);--hiZ:light-dark(#0b1f4b,#c9d6f5);--loZ:light-dark(#e6ebf5,#1a2a52)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text","Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Red Hat Display","Noto Sans JP",sans-serif;font-weight:700;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(28px,4vw,44px)}h2{font-size:20px;margin-bottom:12px}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.top{background:var(--band);color:var(--bandink)}
+.top .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,44px);align-items:center}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{color:#b9c5e3;margin:10px 0 22px;max-width:46ch}
+.big{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline}
+.big b{font:700 clamp(48px,8vw,84px)/1 "Red Hat Display",sans-serif;color:#ff6b9d;font-variant-numeric:tabular-nums}
+.big span{color:#b9c5e3;font-size:15px}
+.kv{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;font-size:15px;color:#dbe3f6}
+.kv em{font-style:normal;color:#fff;font-weight:700;white-space:nowrap}
+.fig{position:relative;min-height:230px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.main{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:24px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+.card+.card{margin-top:20px}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
+input[type=number],select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:100%;min-height:44px;font-variant-numeric:tabular-nums}
+input:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+button{font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:var(--blue)}
+.chips button{min-height:36px;padding:4px 10px;font-size:13px}
+.seg{display:flex;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;width:max-content;max-width:100%}
+.seg button{border:0;border-radius:0;min-width:44px;min-height:44px;font-weight:700}
+.seg button[aria-pressed=true]{background:var(--band);color:#fff}
+.layers{margin-top:14px;display:grid;gap:10px}
+.lay{display:grid;grid-template-columns:2.6em repeat(3,minmax(0,1fr));gap:8px;align-items:end}
+.lay .nm{font-weight:700;padding-bottom:12px}
+.lay.loss{grid-template-columns:2.6em repeat(4,minmax(0,1fr))}
+.lay small{display:block;font-size:13px;color:var(--mute);white-space:nowrap}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{font-weight:500;color:var(--mute)}
+.chart{min-height:360px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin-top:10px}
+.legend i{display:inline-block;width:22px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.read{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
+.metrics div{border-top:2px solid var(--line);padding-top:6px}
+.metrics b{display:block;font:700 22px/1.2 "Red Hat Display",sans-serif;font-variant-numeric:tabular-nums}
+.metrics span{font-size:13px;color:var(--mute)}
+details summary{cursor:pointer;font-weight:500;min-height:32px}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;margin:10px 0}
+.chk input{width:20px;height:20px}
+input[type=range]{width:100%}
+.scroll{overflow-x:auto}
+.asm{max-width:1240px;margin:0 auto;font-size:15px;color:var(--mute)}
+.asm ul{margin:6px 0 0;padding-left:1.2em}
+.copyrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px}
+@media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}.top .wrap{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.lay,.lay.loss{grid-template-columns:repeat(2,minmax(0,1fr))}.lay .nm{grid-column:1/-1;padding:0}}
+@media(prefers-reduced-motion:no-preference){.big b{transition:color .3s}}
+</style>
+</head>
+<body>
+<section class="band top">
+ <div class="wrap">
+  <div>
+   <h1>音響整合層の透過率計算</h1>
+   <p class="lead">PZTから負荷媒質へ、整合層を通るときのエネルギー透過率を伝達行列法で計算します。</p>
+   <div class="big"><b id="bigT">–</b><span>中心周波数 f₀ での透過率</span></div>
+   <div class="kv" id="kv"></div>
+  </div>
+  <div class="fig" id="stackFig"><svg id="stack" role="img" aria-label="層構成の断面図"></svg></div>
+ </div>
+</section>
+
+<section class="band">
+ <div class="wrap main">
+  <div>
+   <div class="card">
+    <h2>媒質</h2>
+    <div class="row2">
+     <div><label for="zs">PZTの音響Z（MRayl）</label><input id="zs" type="number" step="0.1" min="0.01"></div>
+     <div><label for="zl">負荷媒質の音響Z（MRayl）</label><input id="zl" type="number" step="0.01" min="0.01"></div>
+    </div>
+    <div class="row2">
+     <div class="chips" id="zsChips"></div>
+     <div class="chips" id="zlChips"></div>
+    </div>
+    <p class="note">ボタンの値は一般的な目安です。</p>
+   </div>
+
+   <div class="card">
+    <h2>整合層</h2>
+    <label>層数</label>
+    <div class="seg" id="nSeg"></div>
+    <div class="layers" id="layers"></div>
+    <p class="note">厚さは各層の f₀ での波長 λ に対する比。λ/4 は 0.25。物理厚さ = 厚さ × 音速 ÷ f₀。</p>
+    <details id="adv"><summary>詳細設定（f₀・減衰・表示範囲）</summary>
+     <div class="row2" style="margin-top:10px">
+      <div><label for="f0">中心周波数 f₀（MHz）</label><input id="f0" type="number" step="0.1" min="0.01"></div>
+      <div><label for="xmax">グラフの上限（× f₀）</label><input id="xmax" type="number" step="0.5" min="1" max="6"></div>
+     </div>
+     <label class="chk"><input type="checkbox" id="loss">整合層の減衰を入れる（dB/cm/MHz、周波数に比例）</label>
+     <label class="chk"><input type="checkbox" id="two">往復（パルスエコー）の T² も描く</label>
+    </details>
+   </div>
+
+   <div class="card">
+    <h2>推奨インピーダンス</h2>
+    <div id="recWrap"></div>
+    <div id="chebCtl" style="margin-top:12px">
+     <label for="bw">チェビシェフ型の設計帯域：<span id="bwv"></span></label>
+     <input id="bw" type="range" min="0.2" max="1.8" step="0.05">
+    </div>
+    <p class="note">T(f₀)と−3 dB帯域は、各推奨値をλ/4厚で入れたときの計算値です。DeSiletsは1〜2層のみ。</p>
+   </div>
+  </div>
+
+  <div>
+   <div class="card">
+    <h2>透過率の周波数特性</h2>
+    <div class="fig chart" id="chartFig"><svg id="chart" role="img" aria-label="透過率と周波数の関係を示すグラフ"></svg><div class="read" id="read"></div></div>
+    <div class="legend" id="legend"></div>
+    <div class="metrics" id="metrics"></div>
+    <div class="copyrow"><button id="copy" type="button">結果をコピー</button><span class="note" id="copyNote" style="margin:0"></span></div>
+   </div>
+   <div class="card">
+    <h2>各層の値</h2>
+    <div class="scroll"><table id="ltab"></table></div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <div class="asm">
+  <h2 style="color:var(--ink)">計算の前提</h2>
+  <ul>
+   <li>垂直入射の平面波。PZTも負荷媒質も半無限として、PZT側から負荷側への一方向のエネルギー透過率 T = 4·Z<sub>PZT</sub>·Z<sub>負荷</sub> / |A·Z<sub>負荷</sub> + B + Z<sub>PZT</sub>(C·Z<sub>負荷</sub> + D)|² を出しています（A〜Dは各層の伝達行列の積）。</li>
+   <li>PZTの圧電共振、バッキング、電気整合、接着層は含みません。−3 dB帯域は透過率の帯域で、トランスデューサの比帯域そのものではありません。</li>
+   <li>減衰は既定でなし。入れた場合も各層のインピーダンスは実数のまま扱います。</li>
+   <li>推奨値：二項型は小反射理論の最大平坦型（1層では √(Z<sub>PZT</sub>·Z<sub>負荷</sub>)）、DeSiletsは1層 Z<sub>PZT</sub><sup>1/3</sup>Z<sub>負荷</sub><sup>2/3</sup>、2層 Z<sub>PZT</sub><sup>4/7</sup>Z<sub>負荷</sub><sup>3/7</sup>・Z<sub>PZT</sub><sup>1/7</sup>Z<sub>負荷</sub><sup>6/7</sup>、チェビシェフ型は小反射理論の等リプル型です。</li>
+  </ul>
+ </div>
+</section>
+
+<script>
+{
+// CORE-START
+const cx={add:(a,b)=>[a[0]+b[0],a[1]+b[1]],mul:(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]],sc:(a,k)=>[a[0]*k,a[1]*k],abs2:a=>a[0]*a[0]+a[1]*a[1]};
+const ccos=(re,im)=>[Math.cos(re)*Math.cosh(im),-Math.sin(re)*Math.sinh(im)];
+const csin=(re,im)=>[Math.sin(re)*Math.cosh(im),Math.cos(re)*Math.sinh(im)];
+// layers from PZT side: {z (MRayl), t (wavelengths at f0), c (m/s), a (dB/cm/MHz)}; x = f/f0
+function trans(zs,zl,layers,x,loss){
+  let A=[1,0],B=[0,0],C=[0,0],D=[1,0];
+  for(const L of layers){
+    const ph=2*Math.PI*L.t*x;
+    const att=loss?(L.a||0)*x*L.t*(L.c||0)*1e-4/8.686:0; // nepers through the layer
+    const co=ccos(ph,-att),si=csin(ph,-att);
+    const m12=cx.mul([0,L.z],si),m21=cx.mul([0,1/L.z],si);
+    const nA=cx.add(cx.mul(A,co),cx.mul(B,m21)),nB=cx.add(cx.mul(A,m12),cx.mul(B,co));
+    const nC=cx.add(cx.mul(C,co),cx.mul(D,m21)),nD=cx.add(cx.mul(C,m12),cx.mul(D,co));
+    A=nA;B=nB;C=nC;D=nD;
+  }
+  const den=cx.add(cx.add(cx.sc(A,zl),B),cx.sc(cx.add(cx.sc(C,zl),D),zs));
+  return 4*zs*zl/cx.abs2(den);
+}
+const binom=(n,k)=>{let r=1;for(let i=1;i<=k;i++)r=r*(n-k+i)/i;return r};
+function recommend(zs,zl,n,method,bw){
+  if(n<1)return[];
+  const L=Math.log(zl/zs);
+  if(method==='desilets'){
+    if(n===1)return[zs**(1/3)*zl**(2/3)];
+    if(n===2)return[zs**(4/7)*zl**(3/7),zs**(1/7)*zl**(6/7)];
+    return null;
+  }
+  let g=[];
+  if(method==='binomial'){for(let k=0;k<=n;k++)g.push(L*binom(n,k)/2**(n+1));}
+  else{ // Chebyshev, small-reflection theory
+    const s=1/Math.cos(Math.PI/2*(1-bw/2));
+    let p0=[1],p1=[0,1];
+    for(let k=2;k<=n;k++){const q=new Array(k+1).fill(0);p1.forEach((a,i)=>q[i+1]+=2*a);p0.forEach((a,i)=>q[i]-=a);p0=p1;p1=q;}
+    const p=p1,Ts=p.reduce((acc,a,m)=>acc+a*s**m,0),Am=0.5*L/Ts,c=new Array(n+1).fill(0);
+    p.forEach((a,m)=>{if(!a)return;const f=Am*a*s**m/2**m;for(let j=0;j<=m;j++)c[Math.abs(m-2*j)]+=f*binom(m,j);});
+    for(let k=0;k<=n;k++){const d=Math.abs(n-2*k);g.push(d===0?c[0]:c[d]/2);}
+  }
+  const out=[];let acc=0;
+  for(let k=0;k<n;k++){acc+=2*g[k];out.push(zs*Math.exp(acc));}
+  return out;
+}
+function curve(zs,zl,layers,loss,xmax,N=800){
+  const xs=[],ts=[];for(let i=0;i<=N;i++){const x=xmax*i/N;xs.push(x);ts.push(trans(zs,zl,layers,x,loss));}
+  return{xs,ts};
+}
+function band(xs,ts){ // contiguous region around the peak where T >= peak/2
+  let im=0;ts.forEach((t,i)=>{if(t>ts[im])im=i});
+  const th=ts[im]/2;let lo=im,hi=im;
+  while(lo>0&&ts[lo-1]>=th)lo--;while(hi<ts.length-1&&ts[hi+1]>=th)hi++;
+  const ip=(i,j)=>xs[i]+(th-ts[i])*(xs[j]-xs[i])/(ts[j]-ts[i]);
+  const open=lo===0||hi===ts.length-1;
+  return{peak:ts[im],xp:xs[im],lo:lo>0?ip(lo-1,lo):xs[0],hi:hi<ts.length-1?ip(hi+1,hi):xs[xs.length-1],open};
+}
+// CORE-END
+
+const $=id=>document.getElementById(id);
+const KEY='matching-layer-calc-v1';
+const def={zs:33,zl:1.5,n:2,f0:3,xmax:2,loss:false,two:false,bw:1,
+ layers:[{z:8.8,t:.25,c:3000,a:5},{z:2.3,t:.25,c:2400,a:5},{z:3,t:.25,c:2500,a:5},{z:2,t:.25,c:2500,a:5},{z:1.8,t:.25,c:2500,a:5}]};
+let S=JSON.parse(JSON.stringify(def));
+try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(v&&v.layers&&v.layers.length===5)S=Object.assign(S,v);}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const MAXN=5;
+const fmt=(v,d=2)=>Number.isFinite(v)?v.toFixed(d):'–';
+const pct=t=>(t*100).toFixed(t>=.995?2:1)+' %';
+const dB=t=>(10*Math.log10(t)).toFixed(2)+' dB';
+const act=()=>S.layers.slice(0,S.n);
+const valid=()=>S.zs>0&&S.zl>0&&act().every(l=>l.z>0&&l.t>=0);
+
+const zsPre=[[34,'34（バルクPZT目安）'],[30,'30'],[20,'20'],[15,'15（1-3複合材目安）']];
+const zlPre=[[1.48,'1.48（水）'],[1.5,'1.5'],[1.6,'1.6（軟組織目安）']];
+function chips(el,list,key){el.innerHTML=list.map(([v,l])=>`<button type="button" data-v="${v}">${l}</button>`).join('');
+ el.onclick=e=>{const b=e.target.closest('button');if(!b)return;S[key]=+b.dataset.v;$(key).value=S[key];update();};}
+chips($('zsChips'),zsPre,'zs');chips($('zlChips'),zlPre,'zl');
+
+function buildSeg(){$('nSeg').innerHTML=Array.from({length:MAXN+1},(_,i)=>`<button type="button" aria-pressed="${i===S.n}" data-n="${i}">${i}</button>`).join('');}
+$('nSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.n=+b.dataset.n;buildSeg();buildLayers();update();};
+
+function buildLayers(){
+ const loss=S.loss;
+ $('layers').innerHTML=act().map((l,i)=>`<div class="lay${loss?' loss':''}"><div class="nm">層${i+1}</div>
+  <div><label for="z${i}">Z（MRayl）</label><input id="z${i}" data-i="${i}" data-k="z" type="number" step="0.1" min="0.01" value="${l.z}"></div>
+  <div><label for="t${i}">厚さ（λ）</label><input id="t${i}" data-i="${i}" data-k="t" type="number" step="0.01" min="0" value="${l.t}"></div>
+  <div><label for="c${i}">音速（m/s）</label><input id="c${i}" data-i="${i}" data-k="c" type="number" step="10" min="1" value="${l.c}"></div>
+  ${loss?`<div><label for="a${i}">減衰</label><input id="a${i}" data-i="${i}" data-k="a" type="number" step="0.5" min="0" value="${l.a}"></div>`:''}
+ </div>`).join('')||'<p class="note">整合層なし（PZTと負荷媒質が直接接する）</p>';
+}
+$('layers').oninput=e=>{const t=e.target;if(!t.dataset.k)return;S.layers[+t.dataset.i][t.dataset.k]=parseFloat(t.value);update();};
+
+['zs','zl','f0','xmax'].forEach(k=>{$(k).value=S[k];$(k).oninput=()=>{S[k]=parseFloat($(k).value);update();};});
+$('loss').checked=S.loss;$('loss').onchange=()=>{S.loss=$('loss').checked;buildLayers();update();};
+$('two').checked=S.two;$('two').onchange=()=>{S.two=$('two').checked;update();};
+$('bw').value=S.bw;$('bw').oninput=()=>{S.bw=+$('bw').value;update();};
+if(S.loss)$('adv').open=true;
+
+let cur=null;
+function update(){
+ save();
+ if(!valid()){$('bigT').textContent='–';$('kv').textContent='入力値を確認してください（Zは正の値）。';return;}
+ const xmax=Math.min(Math.max(S.xmax||2,1),6);
+ const L=act(),T0=trans(S.zs,S.zl,L,1,S.loss),Tb=trans(S.zs,S.zl,[],1,false);
+ const cv=curve(S.zs,S.zl,L,S.loss,xmax),bd=band(cv.xs,cv.ts);
+ cur={L,T0,Tb,cv,bd,xmax};
+ $('bigT').textContent=pct(T0);
+ $('kv').innerHTML=`<span>損失 <em>${dB(T0)}</em></span><span>反射 |R|² <em>${pct(Math.max(0,1-T0))}</em></span><span>整合層なし <em>${pct(Tb)}</em></span>`;
+ const bwTxt=bd.open?`${(bd.hi-bd.lo>=xmax-1e-9?'表示範囲すべて':'範囲端まで')}`:((bd.hi-bd.lo)*100).toFixed(0)+' %';
+ $('metrics').innerHTML=[
+  [pct(T0),'T(f₀)'],[pct(bd.peak),`最大 T（${fmt(bd.xp,2)} f₀）`],
+  [bwTxt,`−3 dB帯域（${fmt(bd.lo,2)}〜${fmt(bd.hi,2)} f₀）`],[S.two?pct(T0*T0):dB(T0*T0),'往復 T²(f₀)']
+ ].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+ $('legend').innerHTML=`<span><i style="background:var(--acc)"></i>透過率 T</span><span><i style="background:var(--mute);height:2px"></i>整合層なし</span>${S.two?'<span><i style="background:var(--blue)"></i>往復 T²</span>':''}<span><i style="background:color-mix(in oklab,var(--acc) 18%,transparent);height:10px"></i>−3 dB帯域</span>`;
+ $('ltab').innerHTML=`<tr><th>層</th><th>Z（MRayl）</th><th>厚さ（λ）</th><th>音速（m/s）</th><th>物理厚さ（µm）</th></tr>`+
+  `<tr><td>PZT</td><td>${fmt(S.zs)}</td><td>–</td><td>–</td><td>–</td></tr>`+
+  L.map((l,i)=>`<tr><td>層${i+1}</td><td>${fmt(l.z)}</td><td>${fmt(l.t,3)}</td><td>${fmt(l.c,0)}</td><td>${S.f0>0?fmt(l.t*l.c/S.f0,1):'–'}</td></tr>`).join('')+
+  `<tr><td>負荷</td><td>${fmt(S.zl)}</td><td>–</td><td>–</td><td>–</td></tr>`;
+ renderRec();drawStack();drawChart();
+}
+
+function renderRec(){
+ $('bwv').textContent=Math.round(S.bw*100)+' %';
+ $('chebCtl').style.display=S.n>=2?'':'none';
+ if(S.n<1){$('recWrap').innerHTML='<p class="note">層数を1以上にすると推奨値が出ます。</p>';return;}
+ const rows=[['binomial','二項（最大平坦）'],['desilets','DeSilets'],['cheby','チェビシェフ']].filter(r=>!(r[0]==='cheby'&&S.n<2));
+ const lam=Array.from({length:S.n},(_,i)=>({t:.25,c:S.layers[i].c,a:S.layers[i].a}));
+ $('recWrap').innerHTML=`<div class="scroll"><table><tr><th>方式</th>${lam.map((_,i)=>`<th>Z${i+1}</th>`).join('')}<th>T(f₀)</th><th>−3 dB</th><th></th></tr>`+rows.map(([m,nm])=>{
+  const z=recommend(S.zs,S.zl,S.n,m,S.bw);
+  if(!z)return`<tr><td>${nm}</td><td colspan="${S.n+3}" style="text-align:left">${S.n}層の式はありません</td></tr>`;
+  const ls=z.map((v,i)=>({...lam[i],z:v}));const c=curve(S.zs,S.zl,ls,S.loss,cur.xmax),b=band(c.xs,c.ts);
+  return`<tr><td>${nm}</td>${z.map(v=>`<td>${fmt(v)}</td>`).join('')}<td>${pct(trans(S.zs,S.zl,ls,1,S.loss))}</td><td>${b.open?'範囲外':((b.hi-b.lo)*100).toFixed(0)+' %'}</td><td><button type="button" data-m="${m}">反映</button></td></tr>`;
+ }).join('')+'</table></div>';
+}
+$('recWrap').onclick=e=>{const b=e.target.closest('button[data-m]');if(!b)return;
+ const z=recommend(S.zs,S.zl,S.n,b.dataset.m,S.bw);if(!z)return;
+ z.forEach((v,i)=>{S.layers[i].z=+v.toFixed(3);S.layers[i].t=.25;});buildLayers();update();};
+
+function drawStack(){
+ const s=$('stack'),W=s.clientWidth,H=s.clientHeight;if(!W||!cur)return;
+ const L=cur.L,zs=[S.zs,...L.map(l=>l.z),S.zl],lz=zs.map(Math.log),mn=Math.min(...lz),mx=Math.max(...lz);
+ const sh=z=>mx-mn<1e-9?50:Math.round((Math.log(z)-mn)/(mx-mn)*100);
+ const y0=36,y1=H-48,side=L.length?W*.2:W*.5,mid=W-2*side,tsum=L.reduce((a,l)=>a+Math.max(l.t,.02),0);
+ const blocks=[{x:0,w:side,z:S.zs,n:'PZT'}];let x=side;
+ L.forEach((l,i)=>{const w=mid*Math.max(l.t,.02)/tsum;blocks.push({x,w,z:l.z,n:'層'+(i+1)});x+=w;});
+ blocks.push({x,w:W-x,z:S.zl,n:'負荷'});
+ const fs=W<420?12:13;
+ let h=`<defs><linearGradient id="fade" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#0b1f4b" stop-opacity=".9"/></linearGradient>
+ <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff6b9d"/></marker></defs>`;
+ blocks.forEach((b,i)=>{const p=sh(b.z),dark=p>55;
+  h+=`<rect x="${b.x+.5}" y="${y0}" width="${Math.max(b.w-1,1)}" height="${y1-y0}" style="fill:color-mix(in oklab,#0b2a6e ${p}%,#dfe7f7)" stroke="#0b1f4b" stroke-opacity=".35"/>`;
+  if(i===blocks.length-1)h+=`<rect x="${b.x+b.w*.4}" y="${y0}" width="${b.w*.6}" height="${y1-y0}" fill="url(#fade)"/>`;
+  const cxp=b.x+b.w/2;
+  h+=`<text x="${cxp}" y="${y1+18}" text-anchor="middle" font-size="${fs}" fill="#dbe3f6" font-weight="700">${b.n}</text><text x="${cxp}" y="${y1+36}" text-anchor="middle" font-size="${fs}" fill="#b9c5e3">${b.z>=10?b.z.toFixed(1):b.z.toFixed(2)}</text>`;
+  if(i>0&&i<blocks.length-1&&b.w>34)h+=`<text x="${cxp}" y="${(y0+y1)/2+5}" text-anchor="middle" font-size="12" fill="${dark?'#fff':'#0b1f4b'}">${(L[i-1].t===.25?'λ/4':L[i-1].t.toFixed(2)+'λ')}</text>`;
+ });
+ h+=`<line x1="${side*.35}" y1="24" x2="${W-14}" y2="24" stroke="#ff6b9d" stroke-width="2.5" marker-end="url(#ah)"/>`;
+ h+=`<text x="${side*.35}" y="13" font-size="13" fill="#ffd0df">送信方向</text>`;
+ s.innerHTML=h;
+}
+
+function drawChart(){
+ const s=$('chart'),W=s.clientWidth,H=s.clientHeight;if(!W||!cur)return;
+ const narrow=W<520,ml=narrow?40:50,mr=14,mt=14,mb=narrow?40:46,pw=W-ml-mr,ph=H-mt-mb;
+ const X=x=>ml+x/cur.xmax*pw,Y=t=>mt+(1-t)*ph;
+ const {xs,ts}=cur.cv,bd=cur.bd;
+ const path=arr=>arr.map((t,i)=>(i?'L':'M')+X(xs[i]).toFixed(1)+' '+Y(t).toFixed(1)).join('');
+ let h='';
+ if(!bd.open||bd.hi-bd.lo<cur.xmax-1e-9)h+=`<rect x="${X(bd.lo)}" y="${mt}" width="${X(bd.hi)-X(bd.lo)}" height="${ph}" style="fill:color-mix(in oklab,var(--acc) 12%,transparent)"/>`;
+ for(let k=0;k<=10;k+=narrow?2:1){const t=k/10;h+=`<line x1="${ml}" x2="${W-mr}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${ml-6}" y="${Y(t)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${k*10}</text>`;}
+ const step=cur.xmax<=2?.25:.5;
+ for(let x=0;x<=cur.xmax+1e-9;x+=step){const major=Math.abs(x-Math.round(x*2)/2)<1e-9&&(!narrow||Math.abs(x%0.5)<1e-9);
+  if(narrow&&Math.abs(x%0.5)>1e-9)continue;
+  h+=`<line x1="${X(x)}" x2="${X(x)}" y1="${mt+ph}" y2="${mt+ph+5}" stroke="var(--mute)"/><text x="${X(x)}" y="${mt+ph+18}" text-anchor="middle" font-size="12" fill="var(--mute)">${+x.toFixed(2)}</text>`;
+  if(S.f0>0&&!narrow&&major)h+=`<text x="${X(x)}" y="${mt+ph+33}" text-anchor="middle" font-size="11" fill="var(--mute)">${+(x*S.f0).toFixed(2)}</text>`;}
+ h+=`<line x1="${X(1)}" x2="${X(1)}" y1="${mt}" y2="${mt+ph}" stroke="var(--mute)" stroke-dasharray="3 4"/>`;
+ h+=`<path d="M${X(0)} ${Y(cur.Tb)}H${X(cur.xmax)}" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="6 5" fill="none"/>`;
+ if(S.two)h+=`<path d="${path(ts.map(t=>t*t))}" stroke="var(--blue)" stroke-width="2" fill="none"/>`;
+ h+=`<path d="${path(ts)}" stroke="var(--acc)" stroke-width="2.6" fill="none"/>`;
+ h+=`<text x="${ml}" y="${H-4}" font-size="12" fill="var(--mute)">${narrow?'f / f₀':'f / f₀（下段: MHz）'}</text><text x="${W-mr}" y="${H-4}" text-anchor="end" font-size="12" fill="var(--mute)">透過率 %</text>`;
+ h+=`<line id="hl" y1="${mt}" y2="${mt+ph}" stroke="var(--ink)" stroke-opacity=".5" visibility="hidden"/><circle id="hd" r="4.5" fill="var(--acc)" visibility="hidden"/>`;
+ s.innerHTML=h;
+ s.onpointermove=e=>{const r=s.getBoundingClientRect(),px=e.clientX-r.left;const x=Math.min(Math.max((px-ml)/pw*cur.xmax,0),cur.xmax);
+  const i=Math.round(x/cur.xmax*(xs.length-1)),t=ts[i];
+  const hl=s.querySelector('#hl'),hd=s.querySelector('#hd');hl.setAttribute('x1',X(xs[i]));hl.setAttribute('x2',X(xs[i]));hl.setAttribute('visibility','visible');
+  hd.setAttribute('cx',X(xs[i]));hd.setAttribute('cy',Y(t));hd.setAttribute('visibility','visible');
+  const rd=$('read');rd.style.display='block';rd.textContent=`${xs[i].toFixed(3)} f₀${S.f0>0?'（'+(xs[i]*S.f0).toFixed(2)+' MHz）':''}　T = ${(t*100).toFixed(1)} %${S.two?'　T² = '+(t*t*100).toFixed(1)+' %':''}`;
+  const left=Math.min(X(xs[i])+10,W-rd.offsetWidth-4);rd.style.left=Math.max(4,left)+'px';rd.style.top=(Y(t)>60?Y(t)-40:Y(t)+14)+'px';};
+ s.onpointerleave=()=>{$('read').style.display='none';s.querySelector('#hl')?.setAttribute('visibility','hidden');s.querySelector('#hd')?.setAttribute('visibility','hidden');};
+}
+
+$('copy').onclick=()=>{if(!cur)return;const L=cur.L,bd=cur.bd;
+ const txt=[`・PZT Z = ${S.zs} MRayl、負荷 Z = ${S.zl} MRayl、整合層 ${L.length}層`,
+  ...L.map((l,i)=>`・層${i+1}: Z = ${fmt(l.z)} MRayl、厚さ ${fmt(l.t,3)}λ${S.f0>0?`（${fmt(l.t*l.c/S.f0,1)} µm @ ${S.f0} MHz, c = ${l.c} m/s）`:''}`),
+  `・透過率 T(f₀) = ${pct(cur.T0)}（${dB(cur.T0)}）、整合層なし ${pct(cur.Tb)}`,
+  `・−3 dB帯域 ${bd.open?'表示範囲の端まで':((bd.hi-bd.lo)*100).toFixed(0)+' %'}（${fmt(bd.lo,2)}〜${fmt(bd.hi,2)} f₀）`,
+  `・前提: 垂直入射、PZT・負荷は半無限、一方向のエネルギー透過率、減衰${S.loss?'あり':'なし'}`].join('\n');
+ const fail=()=>{$('copyNote').textContent='コピーできませんでした';};
+ try{navigator.clipboard.writeText(txt).then(()=>{$('copyNote').textContent='コピーしました（メール用の「・」箇条書き）';},fail);}catch(e){fail();}};
+
+buildSeg();buildLayers();update();
+const ro=new ResizeObserver(()=>{drawStack();drawChart();});ro.observe($('stackFig'));ro.observe($('chartFig'));
+}
+</script>
+</body>
+</html>
